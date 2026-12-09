@@ -554,7 +554,8 @@ export default function Home() {
     setPrompt("");
   }
 
-  function sendMessage() {
+ 
+  async function sendMessage() {
     const trimmed = prompt.trim();
 
     if (!trimmed || isThinking) return;
@@ -588,40 +589,74 @@ export default function Home() {
     setPrompt("");
     setIsThinking(true);
 
-    const selectedMode = mode;
+    let assistantResponse = "";
 
-    if (selectedMode === "UI Component Builder") {
-      const artifact = buildPreviewArtifact(trimmed);
+    try {
+      if (mode === "UI Component Builder") {
+        const response = await fetch("/api/generate", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ prompt: trimmed }),
+        });
 
-      setGeneratedCode(artifact.code);
-      setPreviewHtml(artifact.html);
-      setGeneratedFileName(artifact.fileName);
-      setActiveTab("preview");
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || "AI generation failed.");
+        }
+
+        if (!data.code) {
+          throw new Error("Gemini returned empty code.");
+        }
+
+        const generatedHTML = data.code
+          .replace(/^```html\s*/i, "")
+          .replace(/^```\s*/i, "")
+          .replace(/\s*```$/i, "")
+          .trim();
+
+        setGeneratedCode(generatedHTML);
+        setPreviewHtml(generatedHTML);
+        setGeneratedFileName("GeneratedComponent.html");
+        setActiveTab("preview");
+
+        assistantResponse =
+          "Your interface has been generated successfully using Gemini AI! Open the Code tab to view your HTML and CSS, or Live Preview to see your design.";
+      } else {
+        assistantResponse = createDemoResponse(trimmed, mode);
+      }
+    } catch (error) {
+      console.error("Generation error:", error);
+
+      assistantResponse =
+        error instanceof Error
+          ? `Sorry, generation failed: ${error.message}`
+          : "Sorry, something went wrong. Please try again.";
     }
 
-    responseTimer.current = setTimeout(() => {
-      const assistantMessage: ChatMessage = {
-        id: Date.now() + 1,
-        role: "assistant",
-        content: createDemoResponse(trimmed, selectedMode),
-      };
+    const assistantMessage: ChatMessage = {
+      id: Date.now() + 1,
+      role: "assistant",
+      content: assistantResponse,
+    };
 
-      const finalMessages = [...updatedMessages, assistantMessage];
+    const finalMessages = [...updatedMessages, assistantMessage];
 
-      setMessages(finalMessages);
+    setMessages(finalMessages);
 
-      setChats((previous) =>
-        previous.map((chat, index) =>
-          index === currentChatIndex
-            ? { ...chat, messages: finalMessages }
-            : chat
-        )
-      );
+    setChats((previous) =>
+      previous.map((chat, index) =>
+        index === currentChatIndex
+          ? { ...chat, messages: finalMessages }
+          : chat
+      )
+    );
 
-      setIsThinking(false);
-      responseTimer.current = null;
-    }, 1200);
+    setIsThinking(false);
   }
+
 
   async function copyCode() {
     try {
@@ -971,7 +1006,7 @@ export default function Home() {
 
               <p className="input-footer">
                 <Sparkles size={12} />
-                Demo AI responses · Real AI integration coming soon.
+               Powered by Gemini AI · UI generation enabled.
               </p>
             </div>
           </section>
