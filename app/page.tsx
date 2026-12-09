@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bot,
   Code2,
@@ -23,10 +23,13 @@ import {
   FileCode2,
   Workflow,
   Braces,
-  Trash2,
 } from "lucide-react";
 
-type Mode = "UI Component Builder" | "Architecture Diagrammer" | "JSON/API Spec Writer";
+type Mode =
+  | "UI Component Builder"
+  | "Architecture Diagrammer"
+  | "JSON/API Spec Writer";
+
 type Tab = "code" | "preview";
 
 interface ChatMessage {
@@ -35,11 +38,16 @@ interface ChatMessage {
   content: string;
 }
 
-const initialChats = [
-  "Create a modern login page",
-  "React dashboard design",
-  "REST API architecture",
-];
+interface ChatSession {
+  title: string;
+  messages: ChatMessage[];
+}
+
+interface PreviewArtifact {
+  html: string;
+  code: string;
+  fileName: string;
+}
 
 const sampleCode = `import React from "react";
 
@@ -48,85 +56,599 @@ export default function LoginPage() {
     <div className="login-container">
       <h1>Welcome Back</h1>
       <p>Sign in to your account</p>
-
       <form>
-        <input
-          type="email"
-          placeholder="Email address"
-        />
-
-        <input
-          type="password"
-          placeholder="Password"
-        />
-
-        <button type="submit">
-          Sign In
-        </button>
+        <input type="email" placeholder="Email address" />
+        <input type="password" placeholder="Password" />
+        <button type="submit">Sign In</button>
       </form>
     </div>
   );
 }`;
+
+function buildPreviewArtifact(prompt: string): PreviewArtifact {
+  const request = prompt.toLowerCase();
+
+  let title = "Welcome Back";
+  let fileName = "LoginPage.html";
+
+  let content = `
+    <div class="card login-card">
+      <div class="logo">DF</div>
+      <h1>Welcome Back</h1>
+      <p>Sign in to continue to your account.</p>
+      <form>
+        <label>Email Address</label>
+        <input type="email" placeholder="you@example.com" required />
+        <label>Password</label>
+        <input type="password" placeholder="Enter your password" required />
+        <button type="submit">Sign In</button>
+      </form>
+      <small>Don't have an account? Create one</small>
+    </div>`;
+
+  if (request.includes("dashboard")) {
+    title = "Analytics Dashboard";
+    fileName = "Dashboard.html";
+
+    content = `
+      <header class="page-header">
+        <div>
+          <h1>Analytics Dashboard</h1>
+          <p>Welcome back! Here's your business overview.</p>
+        </div>
+        <button>+ Create Report</button>
+      </header>
+
+      <div class="cards">
+        <div class="card">
+          <p>Total Revenue</p>
+          <h2>$24,500</h2>
+          <span class="positive">+12.5% this month</span>
+        </div>
+        <div class="card">
+          <p>Total Users</p>
+          <h2>1,250</h2>
+          <span class="positive">+8.2% this month</span>
+        </div>
+        <div class="card">
+          <p>Total Orders</p>
+          <h2>840</h2>
+          <span class="positive">+5.4% this month</span>
+        </div>
+      </div>
+
+      <div class="card activity">
+        <h2>Recent Activity</h2>
+        <div class="activity-row">New user registered <span>Just now</span></div>
+        <div class="activity-row">Order #1024 completed <span>10 min ago</span></div>
+        <div class="activity-row">Monthly report generated <span>1 hour ago</span></div>
+        <div class="activity-row">New payment received <span>2 hours ago</span></div>
+      </div>`;
+  } else if (
+    request.includes("register") ||
+    request.includes("registration") ||
+    request.includes("signup") ||
+    request.includes("sign up")
+  ) {
+    title = "Create Account";
+    fileName = "RegisterPage.html";
+
+    content = `
+      <div class="card login-card">
+        <div class="logo">DF</div>
+        <h1>Create Account</h1>
+        <p>Join us today and get started.</p>
+        <form>
+          <label>Full Name</label>
+          <input placeholder="Your full name" required />
+          <label>Email Address</label>
+          <input type="email" placeholder="you@example.com" required />
+          <label>Password</label>
+          <input type="password" placeholder="Create password" required />
+          <label>Confirm Password</label>
+          <input type="password" placeholder="Confirm password" required />
+          <button type="submit">Create Account</button>
+        </form>
+        <small>Already have an account? Sign in</small>
+      </div>`;
+  } else if (request.includes("pricing")) {
+    title = "Choose Your Plan";
+    fileName = "PricingPage.html";
+
+    content = `
+      <div class="page-heading">
+        <h1>Simple, Transparent Pricing</h1>
+        <p>Choose the plan that works best for you.</p>
+      </div>
+      <div class="cards">
+        <div class="card pricing-card">
+          <h2>Starter</h2>
+          <h1>$9 <small>/month</small></h1>
+          <p>Perfect for individuals.</p>
+          <ul>
+            <li>Basic features</li>
+            <li>Email support</li>
+            <li>5 projects</li>
+          </ul>
+          <button>Choose Starter</button>
+        </div>
+        <div class="card pricing-card featured">
+          <span class="tag">POPULAR</span>
+          <h2>Professional</h2>
+          <h1>$29 <small>/month</small></h1>
+          <p>For growing businesses.</p>
+          <ul>
+            <li>All Starter features</li>
+            <li>Priority support</li>
+            <li>Unlimited projects</li>
+          </ul>
+          <button>Choose Professional</button>
+        </div>
+        <div class="card pricing-card">
+          <h2>Enterprise</h2>
+          <h1>$99 <small>/month</small></h1>
+          <p>For larger teams.</p>
+          <ul>
+            <li>Advanced analytics</li>
+            <li>Dedicated support</li>
+            <li>Team collaboration</li>
+          </ul>
+          <button>Contact Sales</button>
+        </div>
+      </div>`;
+  } else if (request.includes("portfolio")) {
+    title = "My Portfolio";
+    fileName = "Portfolio.html";
+
+    content = `
+      <div class="portfolio-hero">
+        <span class="tag">AVAILABLE FOR WORK</span>
+        <h1>Hi, I'm Alex Morgan</h1>
+        <p>Full Stack Developer creating modern digital experiences.</p>
+        <button>View My Projects</button>
+      </div>
+      <div class="card">
+        <h2>About Me</h2>
+        <p>I build responsive web applications using modern technologies.</p>
+      </div>
+      <h2>Featured Projects</h2>
+      <div class="cards">
+        <div class="card"><h3>Web Application</h3><p>Modern business platform.</p></div>
+        <div class="card"><h3>Analytics Platform</h3><p>Interactive data dashboard.</p></div>
+        <div class="card"><h3>E-commerce Store</h3><p>Online shopping experience.</p></div>
+      </div>`;
+  } else if (request.includes("contact")) {
+    title = "Contact Us";
+    fileName = "ContactPage.html";
+
+    content = `
+      <div class="card login-card">
+        <h1>Get In Touch</h1>
+        <p>We would love to hear from you.</p>
+        <form>
+          <label>Your Name</label>
+          <input placeholder="Enter your name" required />
+          <label>Email Address</label>
+          <input type="email" placeholder="you@example.com" required />
+          <label>Subject</label>
+          <input placeholder="What is this about?" />
+          <label>Message</label>
+          <textarea placeholder="Write your message..." rows="4"></textarea>
+          <button type="submit">Send Message</button>
+        </form>
+      </div>`;
+  } else if (request.includes("product") || request.includes("landing")) {
+    title = "Product Landing Page";
+    fileName = "LandingPage.html";
+
+    content = `
+      <nav class="navigation">
+        <strong>Nova<span>Tech</span></strong>
+        <div>Home &nbsp; Features &nbsp; Pricing &nbsp; Contact</div>
+      </nav>
+      <div class="hero">
+        <span class="tag">INTRODUCING NOVA</span>
+        <h1>Build Something Amazing</h1>
+        <p>Discover a smarter way to manage your work and grow your business.</p>
+        <button>Get Started</button>
+      </div>
+      <div class="cards">
+        <div class="card"><h3>Fast Performance</h3><p>Experience a smooth workflow.</p></div>
+        <div class="card"><h3>Easy to Use</h3><p>Simple tools for everyone.</p></div>
+        <div class="card"><h3>Secure Platform</h3><p>Your information stays protected.</p></div>
+      </div>`;
+  }
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>${title}</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 30px;
+  min-height: 100vh;
+  font-family: Arial, Helvetica, sans-serif;
+  background: #f1f5f9;
+  color: #172033;
+}
+h1 { font-size: 28px; margin: 0 0 12px; }
+h2 { margin-top: 0; }
+p { color: #64748b; line-height: 1.6; }
+.card {
+  background: white;
+  padding: 25px;
+  border-radius: 14px;
+  box-shadow: 0 5px 20px #00000010;
+  margin-bottom: 18px;
+}
+.login-card {
+  max-width: 440px;
+  margin: 20px auto;
+}
+.logo {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  background: #3478f6;
+  color: white;
+  font-weight: bold;
+  border-radius: 12px;
+  margin-bottom: 20px;
+}
+form { display: grid; gap: 12px; margin-top: 22px; }
+label { font-size: 14px; font-weight: bold; }
+input, textarea {
+  width: 100%;
+  padding: 13px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+}
+button {
+  border: 0;
+  border-radius: 8px;
+  padding: 14px 18px;
+  background: #3478f6;
+  color: white;
+  font-weight: bold;
+  cursor: pointer;
+}
+button:hover { background: #2462d2; }
+.login-card button { margin-top: 8px; }
+.login-card small {
+  display: block;
+  margin-top: 22px;
+  text-align: center;
+  color: #64748b;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+  margin: 20px 0;
+}
+.cards .card { margin: 0; }
+.cards h2 { font-size: 27px; }
+.positive { color: #16a34a; font-size: 13px; }
+.activity { margin-top: 25px; }
+.activity-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+.activity-row span { color: #94a3b8; font-size: 13px; }
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  flex-wrap: wrap;
+}
+.page-heading, .hero, .portfolio-hero {
+  text-align: center;
+  padding: 35px 10px;
+}
+.pricing-card { position: relative; }
+.pricing-card h1 { margin: 20px 0; }
+.pricing-card h1 small { font-size: 13px; color: #64748b; }
+.pricing-card ul { line-height: 2.2; color: #475569; padding-left: 20px; }
+.featured { border: 2px solid #3478f6; }
+.tag {
+  display: inline-block;
+  background: #dbeafe;
+  color: #1d4ed8;
+  padding: 6px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: bold;
+  margin-bottom: 15px;
+}
+.portfolio-hero h1, .hero h1 { font-size: 38px; }
+.navigation {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  align-items: center;
+  padding: 15px 0 25px;
+}
+.navigation strong { font-size: 22px; }
+.navigation strong span { color: #3478f6; }
+@media(max-width: 600px) {
+  body { padding: 16px; }
+  .portfolio-hero h1, .hero h1 { font-size: 28px; }
+  .activity-row { flex-direction: column; }
+}
+</style>
+</head>
+<body>
+${content}
+</body>
+</html>`;
+
+  return { html, code: html, fileName };
+}
+
+function createDemoResponse(prompt: string, mode: Mode): string {
+  if (mode === "UI Component Builder") {
+    return `I've prepared a demonstration interface for your request!
+
+Your request:
+${prompt}
+
+The generated interface is now available in the Live Preview panel.
+
+You can:
+1. Open the Code tab to view the generated HTML and CSS.
+2. Open Live Preview to see the design.
+3. Copy the generated code using the copy button.
+
+Note: This is a local template-based demonstration, not a real AI-generated response yet.`;
+  }
+
+  if (mode === "Architecture Diagrammer") {
+    return `Application Architecture
+
+Your request:
+${prompt}
+
+Proposed architecture:
+
+1. Frontend
+   Next.js + React + TypeScript
+
+2. Backend
+   Next.js API Routes
+
+3. Authentication
+   Authentication API
+
+4. Database
+   PostgreSQL
+
+5. Deployment
+   Vercel
+
+Architecture flow:
+
+User
+  |
+  v
+Frontend
+  |
+  v
+Backend API
+  |
+  v
+Database
+
+Status: Demonstration response.`;
+  }
+
+  return `API Specification
+
+Your request:
+${prompt}
+
+Proposed API structure:
+
+{
+  "name": "DevForge API",
+  "version": "1.0.0",
+  "endpoints": [
+    {
+      "name": "Register User",
+      "method": "POST",
+      "path": "/api/auth/register"
+    },
+    {
+      "name": "Login User",
+      "method": "POST",
+      "path": "/api/auth/login"
+    }
+  ],
+  "response": {
+    "success": true,
+    "message": "Request processed"
+  }
+}
+
+Status: Demonstration response.`;
+}
 
 export default function Home() {
   const [mode, setMode] = useState<Mode>("UI Component Builder");
   const [activeTab, setActiveTab] = useState<Tab>("preview");
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [activeChat, setActiveChat] = useState("New conversation");
-  const [chats, setChats] = useState(initialChats);
+  const [chats, setChats] = useState<ChatSession[]>([]);
+  const [activeChat, setActiveChat] = useState(-1);
+  const [searchQuery, setSearchQuery] = useState("");
   const [copied, setCopied] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [isThinking, setIsThinking] = useState(false);
+
+  const [generatedCode, setGeneratedCode] = useState(sampleCode);
+  const [previewHtml, setPreviewHtml] = useState(
+    buildPreviewArtifact("login").html
+  );
+  const [generatedFileName, setGeneratedFileName] =
+    useState("LoginPage.html");
+
+  const responseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (responseTimer.current) {
+        clearTimeout(responseTimer.current);
+      }
+    };
+  }, []);
+
+  function saveCurrentChat(updatedMessages: ChatMessage[]) {
+    if (activeChat === -1) return;
+
+    setChats((previous) =>
+      previous.map((chat, index) =>
+        index === activeChat
+          ? { ...chat, messages: updatedMessages }
+          : chat
+      )
+    );
+  }
 
   function createNewChat() {
+    if (responseTimer.current) {
+      clearTimeout(responseTimer.current);
+      responseTimer.current = null;
+    }
+
     setMessages([]);
-    setActiveChat("New conversation");
+    setActiveChat(-1);
+    setPrompt("");
+    setIsThinking(false);
+    setGeneratedCode(sampleCode);
+
+    const defaultArtifact = buildPreviewArtifact("login");
+    setPreviewHtml(defaultArtifact.html);
+    setGeneratedFileName(defaultArtifact.fileName);
+    setActiveTab("preview");
+  }
+
+  function openChat(index: number) {
+    if (responseTimer.current) {
+      clearTimeout(responseTimer.current);
+      responseTimer.current = null;
+    }
+
+    setIsThinking(false);
+    setActiveChat(index);
+    setMessages(chats[index].messages);
     setPrompt("");
   }
 
   function sendMessage() {
     const trimmed = prompt.trim();
 
-    if (!trimmed) return;
+    if (!trimmed || isThinking) return;
 
-    const newMessage: ChatMessage = {
+    const userMessage: ChatMessage = {
       id: Date.now(),
       role: "user",
       content: trimmed,
     };
 
-    setMessages((previous) => [...previous, newMessage]);
+    const updatedMessages = [...messages, userMessage];
 
-    if (activeChat === "New conversation") {
-      setActiveChat(trimmed.slice(0, 30));
-      setChats((previous) => [trimmed.slice(0, 30), ...previous]);
+    setMessages(updatedMessages);
+
+    let currentChatIndex = activeChat;
+
+    if (activeChat === -1) {
+      const newChat: ChatSession = {
+        title: trimmed.slice(0, 35),
+        messages: updatedMessages,
+      };
+
+      currentChatIndex = chats.length;
+
+      setChats((previous) => [...previous, newChat]);
+      setActiveChat(currentChatIndex);
+    } else {
+      saveCurrentChat(updatedMessages);
     }
 
     setPrompt("");
+    setIsThinking(true);
+
+    const selectedMode = mode;
+
+    if (selectedMode === "UI Component Builder") {
+      const artifact = buildPreviewArtifact(trimmed);
+
+      setGeneratedCode(artifact.code);
+      setPreviewHtml(artifact.html);
+      setGeneratedFileName(artifact.fileName);
+      setActiveTab("preview");
+    }
+
+    responseTimer.current = setTimeout(() => {
+      const assistantMessage: ChatMessage = {
+        id: Date.now() + 1,
+        role: "assistant",
+        content: createDemoResponse(trimmed, selectedMode),
+      };
+
+      const finalMessages = [...updatedMessages, assistantMessage];
+
+      setMessages(finalMessages);
+
+      setChats((previous) =>
+        previous.map((chat, index) =>
+          index === currentChatIndex
+            ? { ...chat, messages: finalMessages }
+            : chat
+        )
+      );
+
+      setIsThinking(false);
+      responseTimer.current = null;
+    }, 1200);
   }
 
   async function copyCode() {
     try {
-      await navigator.clipboard.writeText(sampleCode);
+      await navigator.clipboard.writeText(generatedCode);
       setCopied(true);
+
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      alert("Unable to copy code. Please select and copy it manually.");
+      alert("Unable to copy code. Please copy it manually.");
     }
   }
 
+  const filteredChats = chats
+    .map((chat, index) => ({ ...chat, index }))
+    .filter((chat) =>
+      chat.title.toLowerCase().includes(searchQuery.toLowerCase())
+    )
+    .reverse();
+
   return (
     <main className="workspace">
-
-      {/* LEFT SIDEBAR */}
       {sidebarOpen && (
         <aside className="sidebar">
-
           <div className="brand">
             <div className="brand-icon">
               <Code2 size={23} />
             </div>
-
             <div>
               <h1>DevForge <span>AI</span></h1>
               <p>Engineering Workspace</p>
@@ -140,7 +662,11 @@ export default function Home() {
 
           <div className="sidebar-search">
             <Search size={16} />
-            <input placeholder="Search conversations..." />
+            <input
+              placeholder="Search conversations..."
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
           </div>
 
           <div className="sidebar-section">
@@ -165,21 +691,22 @@ export default function Home() {
           <div className="sidebar-section chat-history">
             <p className="section-heading">RECENT CONVERSATIONS</p>
 
-            {chats.map((chat, index) => (
+            {filteredChats.map((chat) => (
               <button
-                key={index}
+                key={chat.index}
                 className={`history-item ${
-                  activeChat === chat ? "selected" : ""
+                  activeChat === chat.index ? "selected" : ""
                 }`}
-                onClick={() => {
-                  setActiveChat(chat);
-                  setMessages([]);
-                }}
+                onClick={() => openChat(chat.index)}
               >
                 <MessageSquare size={15} />
-                <span>{chat}</span>
+                <span>{chat.title}</span>
               </button>
             ))}
+
+            {filteredChats.length === 0 && (
+              <p className="mode-description">No conversations found.</p>
+            )}
           </div>
 
           <div className="sidebar-bottom">
@@ -188,10 +715,13 @@ export default function Home() {
                 <Zap size={16} />
                 <span>Free Workspace</span>
               </div>
+
               <p>AI integration coming soon.</p>
+
               <div className="plan-progress">
                 <div />
               </div>
+
               <small>Workspace setup</small>
             </div>
 
@@ -212,10 +742,7 @@ export default function Home() {
         </aside>
       )}
 
-      {/* MAIN CONTENT */}
       <section className="main-area">
-
-        {/* TOP HEADER */}
         <header className="topbar">
           <div className="topbar-left">
             <button
@@ -247,12 +774,8 @@ export default function Home() {
           </div>
         </header>
 
-        {/* THREE PANEL CONTENT */}
         <div className="workspace-content">
-
-          {/* CENTER CHAT PANEL */}
           <section className="chat-panel">
-
             <div className="panel-header">
               <div>
                 <h2>AI Assistant</h2>
@@ -280,24 +803,25 @@ export default function Home() {
                   <option>Architecture Diagrammer</option>
                   <option>JSON/API Spec Writer</option>
                 </select>
+
                 <ChevronDown size={16} />
               </div>
 
               <p className="mode-description">
                 {mode === "UI Component Builder" &&
                   "Generate modern interfaces and reusable components."}
+
                 {mode === "Architecture Diagrammer" &&
                   "Design system architecture and technical diagrams."}
+
                 {mode === "JSON/API Spec Writer" &&
                   "Create structured JSON and API specifications."}
               </p>
             </div>
 
             <div className="chat-messages">
-
               {messages.length === 0 ? (
                 <div className="welcome-section">
-
                   <div className="welcome-icon">
                     <Sparkles size={28} />
                   </div>
@@ -325,7 +849,9 @@ export default function Home() {
 
                     <button
                       onClick={() =>
-                        setPrompt("Design a scalable web application architecture")
+                        setPrompt(
+                          "Design a scalable web application architecture"
+                        )
                       }
                     >
                       <Workflow size={17} />
@@ -360,34 +886,41 @@ export default function Home() {
                       }`}
                     >
                       <div className="message-avatar">
-                        {message.role === "user" ? "IK" : <Bot size={18} />}
+                        {message.role === "user"
+                          ? "IK"
+                          : <Bot size={18} />}
                       </div>
 
                       <div className="message-body">
                         <strong>
-                          {message.role === "user" ? "You" : "DevForge AI"}
+                          {message.role === "user"
+                            ? "You"
+                            : "DevForge AI"}
                         </strong>
-                        <p>{message.content}</p>
+
+                        <p style={{ whiteSpace: "pre-wrap" }}>
+                          {message.content}
+                        </p>
                       </div>
                     </div>
                   ))}
 
-                  <div className="connection-notice">
-                    <Sparkles size={17} />
-                    <div>
-                      <strong>Your prompt is ready!</strong>
-                      <p>
-                        Gemini streaming will be connected in the next
-                        development stage. No AI response has been generated yet.
-                      </p>
+                  {isThinking && (
+                    <div className="message assistant-message">
+                      <div className="message-avatar">
+                        <Bot size={18} />
+                      </div>
+
+                      <div className="message-body">
+                        <strong>DevForge AI</strong>
+                        <p>Thinking and preparing your response...</p>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
-
             </div>
 
-            {/* MESSAGE INPUT */}
             <div className="input-area">
               <div className="prompt-box">
                 <textarea
@@ -408,10 +941,19 @@ export default function Home() {
 
                 <div className="prompt-toolbar">
                   <div className="prompt-tools">
-                    <button title="Attach file" className="tool-button">
+                    <button
+                      title="Attach file coming soon"
+                      className="tool-button"
+                      type="button"
+                    >
                       <Paperclip size={17} />
                     </button>
-                    <button title="Voice input coming soon" className="tool-button">
+
+                    <button
+                      title="Voice input coming soon"
+                      className="tool-button"
+                      type="button"
+                    >
                       <Mic size={17} />
                     </button>
                   </div>
@@ -419,7 +961,7 @@ export default function Home() {
                   <button
                     className="send-button"
                     onClick={sendMessage}
-                    disabled={!prompt.trim()}
+                    disabled={!prompt.trim() || isThinking}
                     title="Send message"
                   >
                     <Send size={17} />
@@ -429,19 +971,18 @@ export default function Home() {
 
               <p className="input-footer">
                 <Sparkles size={12} />
-                AI integration will be enabled after backend setup.
+                Demo AI responses · Real AI integration coming soon.
               </p>
             </div>
           </section>
 
-          {/* RIGHT PREVIEW PANEL */}
           <section className="preview-panel">
-
             <div className="preview-header">
               <div className="preview-title">
                 <div className="preview-icon">
                   <FileCode2 size={18} />
                 </div>
+
                 <div>
                   <h2>Live Preview</h2>
                   <p>Generated workspace output</p>
@@ -453,10 +994,13 @@ export default function Home() {
               </button>
             </div>
 
-            {/* PREVIEW TABS */}
             <div className="preview-tabs">
               <button
-                className={activeTab === "code" ? "tab active-tab" : "tab"}
+                className={
+                  activeTab === "code"
+                    ? "tab active-tab"
+                    : "tab"
+                }
                 onClick={() => setActiveTab("code")}
               >
                 <Code2 size={15} />
@@ -464,7 +1008,11 @@ export default function Home() {
               </button>
 
               <button
-                className={activeTab === "preview" ? "tab active-tab" : "tab"}
+                className={
+                  activeTab === "preview"
+                    ? "tab active-tab"
+                    : "tab"
+                }
                 onClick={() => setActiveTab("preview")}
               >
                 <Eye size={15} />
@@ -475,30 +1023,31 @@ export default function Home() {
                 <button
                   className="icon-button small"
                   onClick={copyCode}
-                  title="Copy sample code"
+                  title="Copy generated code"
                 >
-                  {copied ? <Check size={16} /> : <Copy size={16} />}
+                  {copied
+                    ? <Check size={16} />
+                    : <Copy size={16} />}
                 </button>
               </div>
             </div>
 
-            {/* CODE VIEW */}
             {activeTab === "code" ? (
               <div className="code-view">
                 <div className="code-toolbar">
                   <div>
                     <span className="file-dot" />
-                    <span>LoginPage.tsx</span>
+                    <span>{generatedFileName}</span>
                   </div>
-                  <span className="language-label">TSX</span>
+
+                  <span className="language-label">HTML</span>
                 </div>
 
                 <pre>
-                  <code>{sampleCode}</code>
+                  <code>{generatedCode}</code>
                 </pre>
               </div>
             ) : (
-              /* DEMO LIVE PREVIEW */
               <div className="live-preview">
                 <div className="browser-toolbar">
                   <div className="browser-dots">
@@ -506,55 +1055,38 @@ export default function Home() {
                     <span />
                     <span />
                   </div>
+
                   <div className="browser-address">
                     <span>localhost:3000/preview</span>
                   </div>
                 </div>
 
-                <div className="demo-page">
-                  <div className="demo-login-card">
-                    <div className="demo-logo">
-                      <Code2 size={25} />
-                    </div>
-
-                    <h2>Welcome Back</h2>
-                    <p>Sign in to continue to your account</p>
-
-                    <form onSubmit={(event) => event.preventDefault()}>
-                      <label>Email Address</label>
-                      <input
-                        type="email"
-                        placeholder="you@example.com"
-                      />
-
-                      <label>Password</label>
-                      <input
-                        type="password"
-                        placeholder="Enter your password"
-                      />
-
-                      <button type="button">Sign In</button>
-                    </form>
-
-                    <small>Demo preview · Not connected to authentication</small>
-                  </div>
-                </div>
+                <iframe
+                  title="Generated Live Preview"
+                  srcDoc={previewHtml}
+                  sandbox="allow-forms"
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    minHeight: "400px",
+                    border: "none",
+                    background: "#f1f5f9",
+                  }}
+                />
               </div>
             )}
 
-            {/* PREVIEW FOOTER */}
             <div className="preview-footer">
               <div className="preview-footer-left">
                 <span className="status-dot" />
                 Demo output
               </div>
+
               <span>HTML / CSS Preview</span>
             </div>
-
           </section>
         </div>
 
-        {/* BOTTOM FOOTER */}
         <footer className="workspace-footer">
           <div>
             <span className="footer-brand-dot" />
@@ -569,7 +1101,6 @@ export default function Home() {
             <span>Development Mode</span>
           </div>
         </footer>
-
       </section>
     </main>
   );
