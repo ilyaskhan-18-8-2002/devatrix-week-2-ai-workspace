@@ -2,6 +2,7 @@
 "use client";
 import { createClient } from "./lib/supabase/client";
 import { useEffect, useRef, useState } from "react";
+
 import {
   Bot,
   Code2,
@@ -23,6 +24,7 @@ import {
   FileCode2,
   Workflow,
   Braces,
+  Share2,
 } from "lucide-react";
 
 type Mode =
@@ -488,6 +490,8 @@ export default function Home() {
   const [mode, setMode] = useState<Mode>("UI Component Builder");
   const [activeTab, setActiveTab] = useState<Tab>("preview");
   const [prompt, setPrompt] = useState("");
+  const [isSharing, setIsSharing] = useState(false);
+const [shareStatus, setShareStatus] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chats, setChats] = useState<ChatSession[]>([]);
   const [activeChat, setActiveChat] = useState(-1);
@@ -937,7 +941,68 @@ async function sendMessage() {
   }
 }
 
+async function shareSnapshot() {
+  if (isSharing) return;
 
+  if (messages.length === 0) {
+    alert("Please generate something before sharing.");
+    return;
+  }
+
+  setIsSharing(true);
+  setShareStatus("");
+
+  try {
+    const supabase = createClient();
+
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser();
+
+    if (userError) throw userError;
+    if (!user) throw new Error("Please sign in before sharing.");
+
+    const snapshotContent = {
+      mode,
+      messages,
+      generatedCode,
+      previewHtml,
+      generatedFileName,
+      activeTab,
+    };
+
+    const { data, error } = await supabase
+      .from("snapshots")
+      .insert({
+        user_id: user.id,
+        title: chats[activeChat]?.title || "Shared Snapshot",
+        content: snapshotContent,
+        is_public: true,
+      })
+      .select("share_token")
+      .single();
+
+    if (error) throw error;
+
+    const shareUrl =
+      `${window.location.origin}/snapshot/${data.share_token}`;
+
+    await navigator.clipboard.writeText(shareUrl);
+
+    setShareStatus("Link copied successfully!");
+  } catch (error) {
+    console.error("Snapshot sharing error:", error);
+
+    setShareStatus(
+      error instanceof Error
+        ? error.message
+        : "Unable to share snapshot."
+    );
+  } finally {
+    setIsSharing(false);
+  }
+}
 
   async function copyCode() {
     try {
@@ -1355,10 +1420,23 @@ async function sendMessage() {
                 </div>
               </div>
 
-              <button className="icon-button" title="Preview options">
-                <Settings size={18} />
-              </button>
+             <button
+  className="icon-button"
+  onClick={shareSnapshot}
+  disabled={isSharing || messages.length === 0}
+  title="Share Snapshot"
+  style={{ width: "auto", padding: "0 12px" }}
+>
+  <Share2 size={16} />
+  {isSharing ? "Sharing..." : "Share"}
+</button>
             </div>
+
+            {shareStatus && (
+  <p style={{ padding: "8px 16px", fontSize: "13px" }}>
+    {shareStatus}
+  </p>
+)}
 
             <div className="preview-tabs">
               <button

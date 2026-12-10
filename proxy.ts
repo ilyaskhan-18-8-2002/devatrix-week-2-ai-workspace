@@ -3,6 +3,16 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 export async function proxy(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+
+  // Allow public snapshot links without login.
+  if (
+    pathname === "/auth" ||
+    pathname.startsWith("/snapshot/")
+  ) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -34,13 +44,9 @@ export async function proxy(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   if (error || !user) {
-    if (request.nextUrl.pathname !== "/auth") {
-      return NextResponse.redirect(new URL("/auth", request.url));
-    }
-  }
-
-  if (user && request.nextUrl.pathname === "/auth") {
-    return NextResponse.redirect(new URL("/", request.url));
+    return NextResponse.redirect(
+      new URL("/auth", request.url)
+    );
   }
 
   return supabaseResponse;
