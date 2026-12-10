@@ -7,9 +7,6 @@ type Mode =
   | "Architecture Diagrammer"
   | "JSON/API Spec Writer";
 
-const sleep = (ms: number) =>
-  new Promise((resolve) => setTimeout(resolve, ms));
-
 function isTemporaryError(error: unknown): boolean {
   const message =
     error instanceof Error ? error.message : String(error);
@@ -117,7 +114,6 @@ Do not include explanations outside the JSON.
 `;
     }
 
-    // Try alternative models if one is temporarily unavailable.
     const models = [
       "gemini-3.5-flash-lite",
       "gemini-3.1-flash-lite",
@@ -127,72 +123,51 @@ Do not include explanations outside the JSON.
     let lastError: unknown;
 
     for (const model of models) {
-      // Each model gets up to 3 attempts for temporary errors.
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          console.log(
-            `Trying ${model}, attempt ${attempt}/3`
-          );
+      try {
+        console.log(`Starting streaming with ${model}`);
 
-          const response = await ai.models.generateContent({
-            model,
-            contents: `${instructions}\n\nUser request:\n${prompt}`,
-          });
+        const stream = await ai.models.generateContentStream({
+          model,
+          contents: `${instructions}\n\nUser request:\n${prompt}`,
+        });
 
-          let generatedContent = response.text?.trim();
+        const encoder = new TextEncoder();
 
-          if (!generatedContent) {
-            throw new Error("Gemini returned an empty response.");
-          }
+        const readable = new ReadableStream({
+          async start(controller) {
+            try {
+              for await (const chunk of stream) {
+                const text = chunk.text;
 
-          generatedContent = generatedContent
-            .replace(/^```html\s*/i, "")
-            .replace(/^```json\s*/i, "")
-            .replace(/^```\s*/i, "")
-            .replace(/\s*```$/i, "")
-            .trim();
+                if (text) {
+                  controller.enqueue(encoder.encode(text));
+                }
+              }
 
-          if (mode === "JSON/API Spec Writer") {
-            const parsedJSON = JSON.parse(generatedContent);
+              controller.close();
+            } catch (error) {
+              console.error("Gemini streaming error:", error);
+              controller.error(error);
+            }
+          },
+        });
 
-            generatedContent = JSON.stringify(parsedJSON, null, 2);
+        return new Response(readable, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            "X-Model": model,
+            "X-Assistant-Mode": mode,
+          },
+        });
+      } catch (error) {
+        lastError = error;
 
-            return NextResponse.json({
-              content: generatedContent,
-              model,
-              mode,
-            });
-          }
+        console.error(`${model} failed:`, error);
 
-          if (
-            !generatedContent.toLowerCase().includes("<!doctype") &&
-            !generatedContent.toLowerCase().includes("<html")
-          ) {
-            throw new Error(
-              "Gemini did not return a complete HTML document."
-            );
-          }
-
-          return NextResponse.json({
-            code: generatedContent,
-            model,
-            mode,
-          });
-        } catch (error) {
-          lastError = error;
-
-          console.error(
-            `${model} failed on attempt ${attempt}:`,
-            error
-          );
-
-          if (!isTemporaryError(error)) {
-            break;
-          }
-
-          if (attempt < 3) {
-            await sleep(attempt * 2000);
-          }
+        if (!isTemporaryError(error)) {
+          break;
         }
       }
     }
@@ -214,7 +189,9 @@ Do not include explanations outside the JSON.
     console.error("GEMINI API ERROR:", error);
 
     return NextResponse.json(
-      { error: "An unexpected error occurred while generating your response." },
+      {
+        error: "An unexpected error occurred while generating your response.",
+      },
       { status: 500 }
     );
   }

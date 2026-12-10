@@ -631,6 +631,7 @@ export default function Home() {
 
  
  
+
 async function sendMessage() {
   const trimmed = prompt.trim();
 
@@ -642,7 +643,9 @@ async function sendMessage() {
     content: trimmed,
   };
 
+  const assistantMessageId = Date.now() + 1;
   const updatedMessages = [...messages, userMessage];
+
   setMessages(updatedMessages);
   setPrompt("");
   setIsThinking(true);
@@ -653,19 +656,30 @@ async function sendMessage() {
   let currentUserId: string | null = null;
   let assistantResponse = "";
 
+  // Show an empty assistant message while the response streams.
+  const assistantPlaceholder: ChatMessage = {
+    id: assistantMessageId,
+    role: "assistant",
+    content: "",
+  };
+
   try {
     const supabase = createClient();
+
     const {
       data: { user },
       error: userError,
     } = await supabase.auth.getUser();
 
     if (userError) throw userError;
-    if (!user) throw new Error("Please sign in again to save your conversations.");
+
+    if (!user) {
+      throw new Error("Please sign in again to save your conversations.");
+    }
 
     currentUserId = user.id;
 
-    // Create a database conversation when the user starts a new chat.
+    // Create a new conversation if necessary.
     if (!currentConversationId) {
       const { data: newConversation, error: conversationError } =
         await supabase
@@ -679,27 +693,23 @@ async function sendMessage() {
 
       if (conversationError) throw conversationError;
 
-      const createdConversationId = newConversation?.id;
-      if (typeof createdConversationId !== "string") {
+      if (!newConversation?.id) {
         throw new Error("Supabase did not return the new conversation ID.");
       }
 
-      currentConversationId = createdConversationId;
+      currentConversationId = newConversation.id;
       currentChatIndex = chats.length;
 
-      const newChat: ChatSession = {
-        id: createdConversationId,
-        title: trimmed.slice(0, 35),
-        messages: updatedMessages,
-      };
-
+  const newChat: ChatSession = {
+  id: currentConversationId ?? "",
+  title: trimmed.slice(0, 35),
+  messages: updatedMessages,
+};
       setChats((previous) => [...previous, newChat]);
       setActiveChat(currentChatIndex);
-    } else {
-      saveCurrentChat(updatedMessages);
     }
 
-    // Save the user's message before requesting the AI response.
+    // Save the user's message.
     const { error: userMessageError } = await supabase
       .from("messages")
       .insert({
@@ -717,6 +727,10 @@ async function sendMessage() {
       .eq("id", currentConversationId)
       .eq("user_id", user.id);
 
+    // Display the assistant message before streaming begins.
+    setMessages([...updatedMessages, assistantPlaceholder]);
+
+    // Request the streaming Gemini response.
     const response = await fetch("/api/generate", {
       method: "POST",
       headers: {
@@ -728,20 +742,67 @@ async function sendMessage() {
       }),
     });
 
-    const data = await response.json();
-
     if (!response.ok) {
-      throw new Error(data.error || "AI generation failed.");
+      const errorData = await response.json();
+      throw new Error(errorData.error || "AI generation failed.");
     }
 
+    if (!response.body) {
+      throw new Error("The AI response stream is unavailable.");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+
+    // Read each incoming piece of text from Gemini.
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) break;
+
+      assistantResponse += decoder.decode(value, { stream: true });
+
+      setMessages([
+        ...updatedMessages,
+        {
+          id: assistantMessageId,
+          role: "assistant",
+          content: assistantResponse,
+        },
+      ]);
+    }
+
+    assistantResponse += decoder.decode();
+
+    if (!assistantResponse.trim()) {
+      throw new Error("Gemini returned an empty response.");
+    }
+
+    // Remove Markdown code fences if Gemini includes them.
+    let generatedContent = assistantResponse
+      .replace(/^```html\s*/i, "")
+      .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+
     if (mode === "JSON/API Spec Writer") {
-      if (!data.content) {
-        throw new Error("Gemini returned empty JSON.");
+      let parsedJSON: unknown;
+
+      try {
+        parsedJSON = JSON.parse(generatedContent);
+      } catch {
+        throw new Error("Gemini returned invalid JSON. Please try again.");
       }
 
-      const jsonContent = data.content;
+      generatedContent = JSON.stringify(parsedJSON, null, 2);
 
-      setGeneratedCode(jsonContent);
+      setGeneratedCode(generatedContent);
+
+      const escapedJSON = generatedContent
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
 
       setPreviewHtml(`
         <!DOCTYPE html>
@@ -769,7 +830,7 @@ async function sendMessage() {
         </head>
         <body>
           <h2>Generated API Specification</h2>
-          <pre>${jsonContent.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
+          <pre>${escapedJSON}</pre>
         </body>
         </html>
       `);
@@ -780,18 +841,15 @@ async function sendMessage() {
       assistantResponse =
         "Your API specification has been generated successfully using Gemini AI. Open the Code tab to view your JSON specification.";
     } else {
-      if (!data.code) {
-        throw new Error("Gemini returned empty HTML code.");
+      if (
+        !generatedContent.toLowerCase().includes("<!doctype") &&
+        !generatedContent.toLowerCase().includes("<html")
+      ) {
+        throw new Error("Gemini did not return a complete HTML document.");
       }
 
-      const generatedHTML = data.code
-        .replace(/^```html\s*/i, "")
-        .replace(/^```\s*/i, "")
-        .replace(/\s*```$/i, "")
-        .trim();
-
-      setGeneratedCode(generatedHTML);
-      setPreviewHtml(generatedHTML);
+      setGeneratedCode(generatedContent);
+      setPreviewHtml(generatedContent);
 
       setGeneratedFileName(
         mode === "Architecture Diagrammer"
@@ -806,21 +864,40 @@ async function sendMessage() {
           ? "Your architecture diagram has been generated successfully using Gemini AI! Open Live Preview to explore your system architecture."
           : "Your interface has been generated successfully using Gemini AI! Open the Code tab to view your HTML and CSS, or Live Preview to see your design.";
     }
+    // Replace the streamed text with the final assistant message.
+    setMessages([
+      ...updatedMessages,
+      {
+        id: assistantMessageId,
+        role: "assistant",
+        content: assistantResponse,
+      },
+    ]);
   } catch (error) {
-    console.error("Generation or chat-saving error:", error);
+    console.error("Streaming or chat-saving error:", error);
 
     assistantResponse =
       error instanceof Error
         ? `Sorry, generation failed: ${error.message}`
         : "Sorry, something went wrong. Please try again.";
-  } finally {
-    const assistantMessage: ChatMessage = {
-      id: Date.now() + 1,
-      role: "assistant",
-      content: assistantResponse,
-    };
 
-    const finalMessages = [...updatedMessages, assistantMessage];
+    setMessages([
+      ...updatedMessages,
+      {
+        id: assistantMessageId,
+        role: "assistant",
+        content: assistantResponse,
+      },
+    ]);
+  } finally {
+    const finalMessages = [
+      ...updatedMessages,
+      {
+        id: assistantMessageId,
+        role: "assistant" as const,
+        content: assistantResponse,
+      },
+    ];
 
     setMessages(finalMessages);
 
@@ -834,10 +911,11 @@ async function sendMessage() {
       );
     }
 
-    // Save the assistant response to the same conversation.
-    if (currentConversationId && currentUserId) {
+    // Save the final assistant message to Supabase.
+    if (currentConversationId && currentUserId && assistantResponse) {
       try {
         const supabase = createClient();
+
         const { error: assistantSaveError } = await supabase
           .from("messages")
           .insert({
@@ -847,7 +925,9 @@ async function sendMessage() {
             content: assistantResponse,
           });
 
-        if (assistantSaveError) throw assistantSaveError;
+        if (assistantSaveError) {
+          throw assistantSaveError;
+        }
       } catch (saveError) {
         console.error("Unable to save assistant message:", saveError);
       }
@@ -856,6 +936,7 @@ async function sendMessage() {
     setIsThinking(false);
   }
 }
+
 
 
   async function copyCode() {
