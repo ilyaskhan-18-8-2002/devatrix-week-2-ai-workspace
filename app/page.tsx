@@ -555,94 +555,151 @@ export default function Home() {
   }
 
  
-  async function sendMessage() {
-    const trimmed = prompt.trim();
+ 
+async function sendMessage() {
+  const trimmed = prompt.trim();
 
-    if (!trimmed || isThinking) return;
+  if (!trimmed || isThinking) return;
 
-    const userMessage: ChatMessage = {
-      id: Date.now(),
-      role: "user",
-      content: trimmed,
+  const userMessage: ChatMessage = {
+    id: Date.now(),
+    role: "user",
+    content: trimmed,
+  };
+
+  const updatedMessages = [...messages, userMessage];
+
+  setMessages(updatedMessages);
+
+  let currentChatIndex = activeChat;
+
+  if (activeChat === -1) {
+    const newChat: ChatSession = {
+      title: trimmed.slice(0, 35),
+      messages: updatedMessages,
     };
 
-    const updatedMessages = [...messages, userMessage];
+    currentChatIndex = chats.length;
 
-    setMessages(updatedMessages);
+    setChats((previous) => [...previous, newChat]);
+    setActiveChat(currentChatIndex);
+  } else {
+    saveCurrentChat(updatedMessages);
+  }
 
-    let currentChatIndex = activeChat;
+  setPrompt("");
+  setIsThinking(true);
 
-    if (activeChat === -1) {
-      const newChat: ChatSession = {
-        title: trimmed.slice(0, 35),
-        messages: updatedMessages,
-      };
+  let assistantResponse = "";
 
-      currentChatIndex = chats.length;
+  try {
+    const response = await fetch("/api/generate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        prompt: trimmed,
+        mode,
+      }),
+    });
 
-      setChats((previous) => [...previous, newChat]);
-      setActiveChat(currentChatIndex);
-    } else {
-      saveCurrentChat(updatedMessages);
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "AI generation failed.");
     }
 
-    setPrompt("");
-    setIsThinking(true);
-
-    let assistantResponse = "";
-
-    try {
-      if (mode === "UI Component Builder") {
-        const response = await fetch("/api/generate", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ prompt: trimmed }),
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.error || "AI generation failed.");
-        }
-
-        if (!data.code) {
-          throw new Error("Gemini returned empty code.");
-        }
-
-        const generatedHTML = data.code
-          .replace(/^```html\s*/i, "")
-          .replace(/^```\s*/i, "")
-          .replace(/\s*```$/i, "")
-          .trim();
-
-        setGeneratedCode(generatedHTML);
-        setPreviewHtml(generatedHTML);
-        setGeneratedFileName("GeneratedComponent.html");
-        setActiveTab("preview");
-
-        assistantResponse =
-          "Your interface has been generated successfully using Gemini AI! Open the Code tab to view your HTML and CSS, or Live Preview to see your design.";
-      } else {
-        assistantResponse = createDemoResponse(trimmed, mode);
+    if (mode === "JSON/API Spec Writer") {
+      if (!data.content) {
+        throw new Error("Gemini returned empty JSON.");
       }
-    } catch (error) {
-      console.error("Generation error:", error);
+
+      const jsonContent = data.content;
+
+      setGeneratedCode(jsonContent);
+
+      setPreviewHtml(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>API Specification</title>
+          <style>
+            body {
+              background: #0f172a;
+              color: #e2e8f0;
+              padding: 24px;
+              font-family: Arial, sans-serif;
+            }
+            pre {
+              white-space: pre-wrap;
+              overflow-wrap: anywhere;
+              background: #1e293b;
+              padding: 20px;
+              border-radius: 10px;
+              line-height: 1.6;
+            }
+          </style>
+        </head>
+        <body>
+          <h2>Generated API Specification</h2>
+          <pre>${jsonContent.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
+        </body>
+        </html>
+      `);
+
+      setGeneratedFileName("APISpecification.json");
+      setActiveTab("code");
 
       assistantResponse =
-        error instanceof Error
-          ? `Sorry, generation failed: ${error.message}`
-          : "Sorry, something went wrong. Please try again.";
-    }
+        "Your API specification has been generated successfully using Gemini AI. Open the Code tab to view your JSON specification.";
+    } else {
+      if (!data.code) {
+        throw new Error("Gemini returned empty HTML code.");
+      }
 
+      const generatedHTML = data.code
+        .replace(/^```html\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
+
+      setGeneratedCode(generatedHTML);
+      setPreviewHtml(generatedHTML);
+
+      setGeneratedFileName(
+        mode === "Architecture Diagrammer"
+          ? "ArchitectureDiagram.html"
+          : "GeneratedComponent.html"
+      );
+
+      setActiveTab("preview");
+
+      assistantResponse =
+        mode === "Architecture Diagrammer"
+          ? "Your architecture diagram has been generated successfully using Gemini AI! Open Live Preview to explore your system architecture."
+          : "Your interface has been generated successfully using Gemini AI! Open the Code tab to view your HTML and CSS, or Live Preview to see your design.";
+    }
+  } catch (error) {
+    console.error("Generation error:", error);
+
+    assistantResponse =
+      error instanceof Error
+        ? `Sorry, generation failed: ${error.message}`
+        : "Sorry, something went wrong. Please try again.";
+  } finally {
     const assistantMessage: ChatMessage = {
       id: Date.now() + 1,
       role: "assistant",
       content: assistantResponse,
     };
 
-    const finalMessages = [...updatedMessages, assistantMessage];
+    const finalMessages = [
+      ...updatedMessages,
+      assistantMessage,
+    ];
 
     setMessages(finalMessages);
 
@@ -656,6 +713,7 @@ export default function Home() {
 
     setIsThinking(false);
   }
+}
 
 
   async function copyCode() {
@@ -710,6 +768,7 @@ export default function Home() {
             <button className="sidebar-link active">
               <MessageSquare size={17} />
               AI Chat
+ 
             </button>
 
             <button className="sidebar-link">
@@ -751,7 +810,7 @@ export default function Home() {
                 <span>Free Workspace</span>
               </div>
 
-              <p>AI integration coming soon.</p>
+              <p>Gemini AI connected.</p>
 
               <div className="plan-progress">
                 <div />
@@ -1114,7 +1173,9 @@ export default function Home() {
             <div className="preview-footer">
               <div className="preview-footer-left">
                 <span className="status-dot" />
-                Demo output
+              {generatedFileName === "LoginPage.html"
+  ? "Demo output"
+  : "Gemini AI output"}
               </div>
 
               <span>HTML / CSS Preview</span>
