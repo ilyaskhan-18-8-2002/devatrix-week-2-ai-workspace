@@ -39,6 +39,7 @@ interface ChatMessage {
 }
 
 interface ChatSession {
+  id: string;
   title: string;
   messages: ChatMessage[];
 }
@@ -506,7 +507,80 @@ export default function Home() {
   const responseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    let isMounted = true;
+
+    async function loadSavedChats() {
+      try {
+        const supabase = createClient();
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (userError) throw userError;
+        if (!user) return;
+
+        const { data: conversations, error: conversationsError } =
+          await supabase
+            .from("conversations")
+            .select("id, title")
+            .eq("user_id", user.id)
+            .order("updated_at", { ascending: false });
+
+        if (conversationsError) throw conversationsError;
+        if (!conversations || conversations.length === 0) {
+          if (isMounted) setChats([]);
+          return;
+        }
+
+        const conversationIds = conversations.map((chat) => chat.id);
+
+        const { data: savedMessages, error: messagesError } = await supabase
+          .from("messages")
+          .select("id, conversation_id, role, content, created_at")
+          .eq("user_id", user.id)
+          .in("conversation_id", conversationIds)
+          .order("created_at", { ascending: true });
+
+        if (messagesError) throw messagesError;
+
+        const loadedChats: ChatSession[] = conversations.map((chat) => ({
+          id: chat.id,
+          title: chat.title,
+          messages: (savedMessages ?? [])
+            .filter((message) => message.conversation_id === chat.id)
+            .map((message) => ({
+              id: new Date(message.created_at).getTime(),
+              role: message.role as "user" | "assistant",
+              content: message.content,
+            })),
+        }));
+
+        if (isMounted) setChats(loadedChats);
+      } catch (error: unknown) {
+        const details = error as {
+          message?: string;
+          code?: string;
+          details?: string;
+          hint?: string;
+          status?: number;
+        };
+
+        console.error(
+          "SAVED CHATS ERROR MESSAGE:",
+          details?.message ?? String(error)
+        );
+        console.error("SAVED CHATS ERROR CODE:", details?.code ?? "N/A");
+        console.error("SAVED CHATS ERROR DETAILS:", details?.details ?? "N/A");
+        console.error("SAVED CHATS ERROR HINT:", details?.hint ?? "N/A");
+        console.error("SAVED CHATS ERROR STATUS:", details?.status ?? "N/A");
+      }
+    }
+
+    loadSavedChats();
+
     return () => {
+      isMounted = false;
       if (responseTimer.current) {
         clearTimeout(responseTimer.current);
       }
@@ -569,31 +643,80 @@ async function sendMessage() {
   };
 
   const updatedMessages = [...messages, userMessage];
-
   setMessages(updatedMessages);
-
-  let currentChatIndex = activeChat;
-
-  if (activeChat === -1) {
-    const newChat: ChatSession = {
-      title: trimmed.slice(0, 35),
-      messages: updatedMessages,
-    };
-
-    currentChatIndex = chats.length;
-
-    setChats((previous) => [...previous, newChat]);
-    setActiveChat(currentChatIndex);
-  } else {
-    saveCurrentChat(updatedMessages);
-  }
-
   setPrompt("");
   setIsThinking(true);
 
+  let currentChatIndex = activeChat;
+  let currentConversationId =
+    activeChat >= 0 ? chats[activeChat]?.id ?? null : null;
+  let currentUserId: string | null = null;
   let assistantResponse = "";
 
   try {
+    const supabase = createClient();
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser();
+
+    if (userError) throw userError;
+    if (!user) throw new Error("Please sign in again to save your conversations.");
+
+    currentUserId = user.id;
+
+    // Create a database conversation when the user starts a new chat.
+    if (!currentConversationId) {
+      const { data: newConversation, error: conversationError } =
+        await supabase
+          .from("conversations")
+          .insert({
+            user_id: user.id,
+            title: trimmed.slice(0, 35),
+          })
+          .select("id")
+          .single();
+
+      if (conversationError) throw conversationError;
+
+      const createdConversationId = newConversation?.id;
+      if (typeof createdConversationId !== "string") {
+        throw new Error("Supabase did not return the new conversation ID.");
+      }
+
+      currentConversationId = createdConversationId;
+      currentChatIndex = chats.length;
+
+      const newChat: ChatSession = {
+        id: createdConversationId,
+        title: trimmed.slice(0, 35),
+        messages: updatedMessages,
+      };
+
+      setChats((previous) => [...previous, newChat]);
+      setActiveChat(currentChatIndex);
+    } else {
+      saveCurrentChat(updatedMessages);
+    }
+
+    // Save the user's message before requesting the AI response.
+    const { error: userMessageError } = await supabase
+      .from("messages")
+      .insert({
+        conversation_id: currentConversationId,
+        user_id: user.id,
+        role: "user",
+        content: trimmed,
+      });
+
+    if (userMessageError) throw userMessageError;
+
+    await supabase
+      .from("conversations")
+      .update({ updated_at: new Date().toISOString() })
+      .eq("id", currentConversationId)
+      .eq("user_id", user.id);
+
     const response = await fetch("/api/generate", {
       method: "POST",
       headers: {
@@ -684,7 +807,7 @@ async function sendMessage() {
           : "Your interface has been generated successfully using Gemini AI! Open the Code tab to view your HTML and CSS, or Live Preview to see your design.";
     }
   } catch (error) {
-    console.error("Generation error:", error);
+    console.error("Generation or chat-saving error:", error);
 
     assistantResponse =
       error instanceof Error
@@ -697,20 +820,38 @@ async function sendMessage() {
       content: assistantResponse,
     };
 
-    const finalMessages = [
-      ...updatedMessages,
-      assistantMessage,
-    ];
+    const finalMessages = [...updatedMessages, assistantMessage];
 
     setMessages(finalMessages);
 
-    setChats((previous) =>
-      previous.map((chat, index) =>
-        index === currentChatIndex
-          ? { ...chat, messages: finalMessages }
-          : chat
-      )
-    );
+    if (currentChatIndex >= 0) {
+      setChats((previous) =>
+        previous.map((chat, index) =>
+          index === currentChatIndex
+            ? { ...chat, messages: finalMessages }
+            : chat
+        )
+      );
+    }
+
+    // Save the assistant response to the same conversation.
+    if (currentConversationId && currentUserId) {
+      try {
+        const supabase = createClient();
+        const { error: assistantSaveError } = await supabase
+          .from("messages")
+          .insert({
+            conversation_id: currentConversationId,
+            user_id: currentUserId,
+            role: "assistant",
+            content: assistantResponse,
+          });
+
+        if (assistantSaveError) throw assistantSaveError;
+      } catch (saveError) {
+        console.error("Unable to save assistant message:", saveError);
+      }
+    }
 
     setIsThinking(false);
   }

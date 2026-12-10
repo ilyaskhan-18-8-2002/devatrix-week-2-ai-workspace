@@ -7,6 +7,18 @@ type Mode =
   | "Architecture Diagrammer"
   | "JSON/API Spec Writer";
 
+const sleep = (ms: number) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+function isTemporaryError(error: unknown): boolean {
+  const message =
+    error instanceof Error ? error.message : String(error);
+
+  return /503|UNAVAILABLE|high demand|429|RESOURCE_EXHAUSTED|500|INTERNAL/i.test(
+    message
+  );
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -17,6 +29,13 @@ export async function POST(request: Request) {
     if (!prompt || typeof prompt !== "string") {
       return NextResponse.json(
         { error: "Please provide a prompt." },
+        { status: 400 }
+      );
+    }
+
+    if (prompt.length > 10000) {
+      return NextResponse.json(
+        { error: "Your prompt is too long. Maximum length is 10,000 characters." },
         { status: 400 }
       );
     }
@@ -38,7 +57,7 @@ export async function POST(request: Request) {
 
     if (!apiKey) {
       return NextResponse.json(
-        { error: "GEMINI_API_KEY is missing. Check your .env.local file." },
+        { error: "Gemini API key is missing. Check your environment configuration." },
         { status: 500 }
       );
     }
@@ -98,6 +117,7 @@ Do not include explanations outside the JSON.
 `;
     }
 
+    // Try alternative models if one is temporarily unavailable.
     const models = [
       "gemini-3.5-flash-lite",
       "gemini-3.1-flash-lite",
@@ -107,69 +127,95 @@ Do not include explanations outside the JSON.
     let lastError: unknown;
 
     for (const model of models) {
-      try {
-        console.log(`Trying Gemini model: ${model}`);
+      // Each model gets up to 3 attempts for temporary errors.
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          console.log(
+            `Trying ${model}, attempt ${attempt}/3`
+          );
 
-        const response = await ai.models.generateContent({
-          model,
-          contents: `${instructions}\n\nUser request:\n${prompt}`,
-        });
+          const response = await ai.models.generateContent({
+            model,
+            contents: `${instructions}\n\nUser request:\n${prompt}`,
+          });
 
-        let generatedContent = response.text?.trim();
+          let generatedContent = response.text?.trim();
 
-        if (!generatedContent) {
-          throw new Error("Gemini returned an empty response.");
-        }
+          if (!generatedContent) {
+            throw new Error("Gemini returned an empty response.");
+          }
 
-        generatedContent = generatedContent
-          .replace(/^```html\s*/i, "")
-          .replace(/^```json\s*/i, "")
-          .replace(/^```\s*/i, "")
-          .replace(/\s*```$/i, "")
-          .trim();
+          generatedContent = generatedContent
+            .replace(/^```html\s*/i, "")
+            .replace(/^```json\s*/i, "")
+            .replace(/^```\s*/i, "")
+            .replace(/\s*```$/i, "")
+            .trim();
 
-        if (mode === "JSON/API Spec Writer") {
-          const parsedJSON = JSON.parse(generatedContent);
+          if (mode === "JSON/API Spec Writer") {
+            const parsedJSON = JSON.parse(generatedContent);
 
-          generatedContent = JSON.stringify(parsedJSON, null, 2);
+            generatedContent = JSON.stringify(parsedJSON, null, 2);
+
+            return NextResponse.json({
+              content: generatedContent,
+              model,
+              mode,
+            });
+          }
+
+          if (
+            !generatedContent.toLowerCase().includes("<!doctype") &&
+            !generatedContent.toLowerCase().includes("<html")
+          ) {
+            throw new Error(
+              "Gemini did not return a complete HTML document."
+            );
+          }
 
           return NextResponse.json({
-            content: generatedContent,
+            code: generatedContent,
             model,
             mode,
           });
-        }
+        } catch (error) {
+          lastError = error;
 
-        if (
-          !generatedContent.toLowerCase().includes("<!doctype") &&
-          !generatedContent.toLowerCase().includes("<html")
-        ) {
-          throw new Error("Gemini did not return a complete HTML document.");
-        }
+          console.error(
+            `${model} failed on attempt ${attempt}:`,
+            error
+          );
 
-        return NextResponse.json({
-          code: generatedContent,
-          model,
-          mode,
-        });
-      } catch (error) {
-        lastError = error;
-        console.error(`Model ${model} failed:`, error);
+          if (!isTemporaryError(error)) {
+            break;
+          }
+
+          if (attempt < 3) {
+            await sleep(attempt * 2000);
+          }
+        }
       }
     }
 
-    throw lastError;
-  } catch (error) {
     const message =
-      error instanceof Error
-        ? error.message
-        : String(error);
-
-    console.error("FULL GEMINI ERROR:", error);
+      lastError instanceof Error
+        ? lastError.message
+        : "All Gemini models are currently unavailable.";
 
     return NextResponse.json(
-      { error: message || "Gemini generation failed." },
-      { status: 503 }
+      {
+        error: isTemporaryError(lastError)
+          ? "AI service is temporarily busy. Please wait a moment and try again."
+          : message,
+      },
+      { status: isTemporaryError(lastError) ? 503 : 500 }
+    );
+  } catch (error) {
+    console.error("GEMINI API ERROR:", error);
+
+    return NextResponse.json(
+      { error: "An unexpected error occurred while generating your response." },
+      { status: 500 }
     );
   }
 }
