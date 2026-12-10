@@ -1,6 +1,6 @@
 
 "use client";
-
+import { createClient } from "./lib/supabase/client";
 import { useEffect, useRef, useState } from "react";
 import {
   Bot,
@@ -494,6 +494,7 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [isThinking, setIsThinking] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const [generatedCode, setGeneratedCode] = useState(sampleCode);
   const [previewHtml, setPreviewHtml] = useState(
@@ -727,6 +728,28 @@ async function sendMessage() {
     }
   }
 
+  async function handleLogout() {
+    setIsLoggingOut(true);
+
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.signOut();
+
+      if (error) {
+        throw error;
+      }
+
+      window.location.replace("/auth");
+    } catch (error) {
+      alert(
+        error instanceof Error
+          ? error.message
+          : "Unable to sign out. Please try again."
+      );
+      setIsLoggingOut(false);
+    }
+  }
+
   const filteredChats = chats
     .map((chat, index) => ({ ...chat, index }))
     .filter((chat) =>
@@ -824,14 +847,41 @@ async function sendMessage() {
               Settings
             </button>
 
-            <div className="profile">
+            <button
+              className="profile"
+              type="button"
+              onClick={handleLogout}
+              disabled={isLoggingOut}
+              title="Sign out of DevForge AI"
+              aria-label="Sign out of DevForge AI"
+              style={{
+                width: "100%",
+                border: "none",
+                background: "transparent",
+                color: "inherit",
+                cursor: isLoggingOut ? "wait" : "pointer",
+                textAlign: "left",
+                font: "inherit",
+                display: "flex",
+                alignItems: "center",
+              }}
+            >
               <div className="avatar">IK</div>
               <div className="profile-info">
                 <strong>My Workspace</strong>
                 <span>Developer account</span>
               </div>
-              <ChevronDown size={16} />
-            </div>
+              <span
+                style={{
+                  marginLeft: "auto",
+                  fontSize: "12px",
+                  color: "#a5a5b5",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {isLoggingOut ? "Signing out..." : "Sign Out"}
+              </span>
+            </button>
           </div>
         </aside>
       )}
